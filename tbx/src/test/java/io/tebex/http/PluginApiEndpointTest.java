@@ -24,10 +24,10 @@ import io.tebex.model.OfflineCommandsResponse;
 import io.tebex.model.PaginatedResponse;
 import io.tebex.model.PlayerLookupInfo;
 import io.tebex.model.PluginEvent;
+import io.tebex.model.PluginVersion;
 import io.tebex.model.QueuedCommand;
 import io.tebex.model.QueuedPlayer;
 import io.tebex.model.ServerEvent;
-import io.tebex.model.StartupTelemetry;
 import io.tebex.model.StorePackage;
 import io.tebex.requirements.Requirement;
 import java.io.ByteArrayOutputStream;
@@ -72,7 +72,7 @@ class PluginApiEndpointTest {
 
     /**
      * Starts a stub server whose single handler answers every path, and returns a
-     * client with all three hosts pointed at it.
+     * client with both hosts pointed at it.
      *
      * @param handler the handler to serve requests with
      * @return a client bound to the stub server
@@ -83,7 +83,7 @@ class PluginApiEndpointTest {
         server.createContext("/", handler);
         server.start();
         String base = "http://localhost:" + server.getAddress().getPort();
-        return new PluginApi(base, base, base, new com.google.gson.Gson());
+        return new PluginApi(base, base, new com.google.gson.Gson());
     }
 
     /**
@@ -135,6 +135,143 @@ class PluginApiEndpointTest {
             }
         }
         return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    // ------------------------------------------------------------------
+    // Advisory plugin version check
+    // ------------------------------------------------------------------
+
+    /** A published-version body in the shape {@code GET /versions/{platform}} returns. */
+    private static final String PUBLISHED_2_4_6 =
+            "{\"version\":\"2.4.6\",\"released\":\"2026-08-24T18:22:09+0000\"}";
+
+    @Test
+    @Requirement("TBX_039")
+    @DisplayName("TBX_039: a semantically newer published version is reported, unauthenticated")
+    void newerPublishedVersionIsReported() throws IOException {
+        AtomicReference<String> path = new AtomicReference<>();
+        AtomicReference<String> secret = new AtomicReference<>("unset");
+        PluginApi api = clientFor(exchange -> {
+            path.set(exchange.getRequestURI().getRawPath());
+            secret.set(exchange.getRequestHeaders().getFirst("X-Tebex-Secret"));
+            respond(exchange, 200, PUBLISHED_2_4_6);
+        });
+
+        PluginVersion update = api.checkForUpdate(" Bukkit ", "2.4.5").join();
+
+        assertNotNull(update, "2.4.6 is newer than 2.4.5");
+        assertEquals("2.4.6", update.getVersion());
+        assertEquals("2026-08-24T18:22:09+0000", update.getReleased());
+        assertEquals("/versions/bukkit", path.get(), "the platform slug is trimmed and lower-cased");
+        assertNull(secret.get(), "the version endpoint needs no secret key");
+    }
+
+    @Test
+    @Requirement("TBX_039")
+    @DisplayName("TBX_039: an equal or older published version is not reported")
+    void equalOrOlderPublishedVersionIsNotReported() throws IOException {
+        PluginApi api = clientReturning(200, PUBLISHED_2_4_6);
+
+        assertNull(api.checkForUpdate("bukkit", "2.4.6").join(), "the running version is the published one");
+        assertNull(api.checkForUpdate("bukkit", "3.0.0").join(),
+                "a build ahead of the published version must not be offered a downgrade");
+        assertNull(api.checkForUpdate("bukkit", "2.4.6.0").join(), "a trailing zero part is the same version");
+        assertNotNull(api.checkForUpdate("bukkit", "2.4.6-dev").join(),
+                "the release is an update to its own pre-release");
+    }
+
+    @Test
+    @Requirement("TBX_078")
+    @DisplayName("TBX_078: failure statuses report no update rather than failing")
+    void failureStatusesReportNoUpdate() throws IOException {
+        int[] statuses = {404, 403, 429, 500, 503, 204, 201};
+        for (int status : statuses) {
+            PluginApi api = clientReturning(status, status == 404
+                    ? "{\"error_code\":404,\"error_message\":\"Not found\"}" : PUBLISHED_2_4_6);
+            assertNull(api.checkForUpdate("neoforge", "1.0.0").join(), "status " + status);
+            stopServer();
+        }
+    }
+
+    @Test
+    @Requirement("TBX_078")
+    @DisplayName("TBX_078: malformed bodies and unreadable versions report no update")
+    void malformedResponsesReportNoUpdate() throws IOException {
+        String[] bodies = {
+            "not-json", "", "[]", "{}", "{\"version\":null}", "{\"version\":\"\"}",
+            "{\"version\":\"latest\"}", "{\"version\":true}", "{\"version\":{\"major\":3}}",
+        };
+        for (String body : bodies) {
+            PluginApi api = clientReturning(200, body);
+            assertNull(api.checkForUpdate("bukkit", "1.0.0").join(), "body " + body);
+            stopServer();
+        }
+    }
+
+    @Test
+    @Requirement("TBX_078")
+    @DisplayName("TBX_078: a transport failure reports no update rather than failing")
+    void transportFailureReportsNoUpdate() throws IOException {
+        PluginApi api = clientReturning(200, PUBLISHED_2_4_6);
+        stopServer();
+
+        assertNull(api.checkForUpdate("bukkit", "1.0.0").join(),
+                "a refused connection must complete normally with no update");
+    }
+
+    @Test
+    @Requirement("TBX_078")
+    @DisplayName("TBX_078: a missing platform or running version is answered without a request")
+    void missingInputMakesNoRequest() throws IOException {
+        AtomicInteger requests = new AtomicInteger();
+        PluginApi api = clientFor(exchange -> {
+            requests.incrementAndGet();
+            respond(exchange, 200, PUBLISHED_2_4_6);
+        });
+
+        assertNull(api.checkForUpdate(null, "1.0.0").join());
+        assertNull(api.checkForUpdate("  ", "1.0.0").join());
+        assertNull(api.checkForUpdate("bukkit", null).join());
+        assertNull(api.checkForUpdate("bukkit", "").join());
+        assertEquals(0, requests.get(), "no request may be made without both values");
+
+        assertNull(api.checkForUpdate("bukkit", "not-a-version").join(),
+                "an unreadable running version cannot be compared");
+    }
+
+    @Test
+    @Requirement("TBX_078")
+    @DisplayName("TBX_078: a hostile platform name stays inside the versions path")
+    void hostilePlatformIsEncoded() throws IOException {
+        AtomicReference<String> path = new AtomicReference<>();
+        PluginApi api = clientFor(exchange -> {
+            path.set(exchange.getRequestURI().getRawPath());
+            respond(exchange, 404, "");
+        });
+
+        assertNull(api.checkForUpdate("../information?x=1", "1.0.0").join());
+        assertTrue(path.get().startsWith("/versions/"), "path was " + path.get());
+        assertFalse(path.get().substring("/versions/".length()).contains("/"),
+                "the platform must be one encoded path segment, was " + path.get());
+    }
+
+    @Test
+    @Requirement("TBX_078")
+    @DisplayName("TBX_078: concurrent checks each complete with their own answer")
+    void concurrentChecksComplete() throws IOException {
+        PluginApi api = clientReturning(200, PUBLISHED_2_4_6);
+        List<java.util.concurrent.CompletableFuture<PluginVersion>> checks = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            checks.add(api.checkForUpdate("bukkit", i % 2 == 0 ? "2.4.5" : "2.4.6"));
+        }
+        for (int i = 0; i < checks.size(); i++) {
+            PluginVersion result = checks.get(i).join();
+            if (i % 2 == 0) {
+                assertNotNull(result, "check " + i);
+            } else {
+                assertNull(result, "check " + i);
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -516,7 +653,7 @@ class PluginApiEndpointTest {
                 + "\"updated_at\":\"2026-01-02 00:00:00\",\"account\":1,\"name\":\"New Spawn\","
                 + "\"description\":\"Fund it\",\"image\":\"\",\"target\":100.0,\"current\":25.0,"
                 + "\"repeatable\":1,\"last_achieved\":null,\"times_achieved\":0,"
-                + "\"status\":\"active\",\"sale\":false}";
+                + "\"status\":\"active\",\"sale\":48213}";
 
         PluginApi api = clientReturning(200, "[" + goal + "]");
         List<CommunityGoal> goals = api.getCommunityGoals(SECRET).join();
@@ -527,6 +664,9 @@ class PluginApiEndpointTest {
         assertEquals(CommunityGoal.Status.ACTIVE, parsed.getStatus());
         // repeatable arrives as 0/1, not a JSON boolean.
         assertTrue(parsed.isRepeatable());
+        // sale is the id of the sale reaching the goal starts, not a JSON boolean.
+        assertEquals(48213L, parsed.getSaleId());
+        assertTrue(parsed.isSale());
         assertNull(parsed.getImage(), "an empty image must normalise to null");
         assertEquals(0.25, parsed.getProgress(), 0.0001);
         assertNull(parsed.getLastAchieved());
@@ -541,13 +681,38 @@ class PluginApiEndpointTest {
     @DisplayName("TBX_021: a zero-target goal reports zero progress rather than NaN")
     void zeroTargetGoalDoesNotDivideByZero() throws IOException {
         PluginApi api = clientReturning(200,
-                "{\"id\":1,\"target\":0.0,\"current\":5.0,\"repeatable\":0,\"status\":\"completed\"}");
+                "{\"id\":1,\"target\":0.0,\"current\":5.0,\"repeatable\":0,\"sale\":0,\"status\":\"completed\"}");
 
         CommunityGoal goal = api.getCommunityGoal(SECRET, 1).join();
 
         assertEquals(0.0, goal.getProgress(), 0.0001);
         assertFalse(Double.isNaN(goal.getProgress()), "a malformed goal must not yield NaN");
         assertFalse(goal.isRepeatable());
+        assertEquals(0L, goal.getSaleId(), "0 means the goal starts no sale");
+        assertFalse(goal.isSale());
+    }
+
+    @Test
+    @Requirement("TBX_021")
+    @DisplayName("TBX_021: a goal's sale id is read whether absent, null, or beyond int range")
+    void communityGoalSaleIdBoundaries() throws IOException {
+        String[][] cases = {
+            {"", "0"},
+            {",\"sale\":null", "0"},
+            {",\"sale\":1", "1"},
+            {",\"sale\":2147483648", "2147483648"},
+            {",\"sale\":9223372036854775807", "9223372036854775807"},
+        };
+        for (String[] goalCase : cases) {
+            PluginApi api = clientReturning(200,
+                    "{\"id\":1,\"target\":10.0,\"current\":1.0,\"repeatable\":0,\"status\":\"active\""
+                            + goalCase[0] + "}");
+            CommunityGoal goal = api.getCommunityGoal(SECRET, 1).join();
+            long expected = Long.parseLong(goalCase[1]);
+            assertEquals(expected, goal.getSaleId(), "sale field" + goalCase[0]);
+            assertEquals(expected != 0, goal.isSale(), "sale field" + goalCase[0]);
+            stopServer();
+        }
     }
 
     // ------------------------------------------------------------------
@@ -684,26 +849,43 @@ class PluginApiEndpointTest {
 
     @Test
     @Requirement("TBX_054")
-    @DisplayName("TBX_054: telemetry reports the success flag from the response body")
-    void telemetryReadsSuccessFlag() throws IOException {
-        AtomicReference<String> body = new AtomicReference<>();
-        AtomicReference<String> path = new AtomicReference<>();
+    @SuppressWarnings("deprecation")
+    @DisplayName("TBX_054: deprecated startup telemetry makes no request and reports success")
+    void telemetryIsANoOp() throws IOException {
+        AtomicInteger requests = new AtomicInteger();
         PluginApi api = clientFor(exchange -> {
-            path.set(exchange.getRequestURI().getPath());
-            body.set(readRequest(exchange));
-            respond(exchange, 200, "{\"success\":true}");
+            requests.incrementAndGet();
+            respond(exchange, 500, "");
         });
 
-        StartupTelemetry telemetry = new StartupTelemetry("BUKKIT", "1.21.1", true, "3.0.0");
+        io.tebex.model.StartupTelemetry telemetry =
+                new io.tebex.model.StartupTelemetry("BUKKIT", "1.21.1", true, "3.0.0");
         assertTrue(api.sendTelemetry(SECRET, telemetry).join());
-        assertEquals("/analytics/startup", path.get());
-        assertTrue(body.get().contains("\"platform\":\"BUKKIT\""));
-        assertTrue(body.get().contains("\"version\":\"3.0.0\""));
-        stopServer();
+        assertTrue(api.sendTelemetry(null, null).join(), "nothing is sent, so nothing can be missing");
+        assertEquals(0, requests.get(), "tebex discards the payload, so none is sent");
+    }
 
-        // A 200 whose body says success=false must be reported as false.
-        PluginApi refused = clientReturning(200, "{\"success\":false}");
-        assertFalse(refused.sendTelemetry(SECRET, telemetry).join());
+    @Test
+    @Requirement("TBX_054")
+    @SuppressWarnings("deprecation")
+    @DisplayName("TBX_054: the deprecated four-host constructor ignores the analytics host")
+    void deprecatedConstructorIgnoresAnalyticsHost() throws IOException {
+        AtomicReference<String> path = new AtomicReference<>();
+        server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/", exchange -> {
+            path.set(exchange.getRequestURI().getPath());
+            respond(exchange, 204, null);
+        });
+        server.start();
+        String base = "http://localhost:" + server.getAddress().getPort();
+
+        PluginApi api = new PluginApi(base, base, "http://localhost:1", new com.google.gson.Gson());
+        List<PluginEvent> events = new ArrayList<>();
+        events.add(new PluginEvent(PluginEvent.Level.INFO, "started"));
+
+        assertTrue(api.sendPluginEvents(events).join(), "the log host is still the one given");
+        assertEquals("/events", path.get());
+        assertEquals("https://plugin.buycraft.net", PluginApi.DEFAULT_ANALYTICS_BASE_URL);
     }
 
     // ------------------------------------------------------------------

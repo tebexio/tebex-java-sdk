@@ -1,6 +1,7 @@
 package io.tebex;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
@@ -170,5 +171,50 @@ class DebugLoggingTest {
         assertTrue(logged.contains("\"package_id\":9"),
                 "the request body must be logged; got: " + logged);
         assertTrue(logged.contains("201"), "the response status must be logged; got: " + logged);
+    }
+
+    /**
+     * Starts a stub whose {@code /versions/neoforge} answers 404, as Tebex does for
+     * a platform with no published version.
+     *
+     * @return the stub base URL
+     * @throws IOException if the server cannot be started
+     */
+    private String startVersionsServer() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/versions/neoforge", exchange -> {
+            exchange.sendResponseHeaders(404, -1);
+            exchange.close();
+        });
+        server.start();
+        return "http://localhost:" + server.getAddress().getPort();
+    }
+
+    @Test
+    @Requirement("TBX_078")
+    @DisplayName("TBX_078: a failed version check logs nothing while debug mode is off")
+    void failedVersionCheckIsSilent() throws IOException {
+        TXE.DEBUG_MODE = false;
+        PluginApi api = new PluginApi(startVersionsServer());
+
+        assertNull(api.checkForUpdate("neoforge", "3.0.0").join());
+        assertNull(new PluginApi("http://localhost:1").checkForUpdate("neoforge", "3.0.0").join(),
+                "a refused connection is also silent");
+
+        assertTrue(records.isEmpty(), "an advisory check must not warn or log: " + records);
+    }
+
+    @Test
+    @Requirement("TBX_027")
+    @DisplayName("TBX_027: with debug mode on, the version check is logged like any other request")
+    void versionCheckIsVisibleInDebugMode() throws IOException {
+        TXE.DEBUG_MODE = true;
+        PluginApi api = new PluginApi(startVersionsServer());
+
+        assertNull(api.checkForUpdate("neoforge", "3.0.0").join());
+
+        String logged = allRecords();
+        assertTrue(logged.contains("/versions/neoforge"), "the request must be logged; got: " + logged);
+        assertTrue(logged.contains("404"), "the response status must be logged; got: " + logged);
     }
 }

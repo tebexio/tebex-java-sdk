@@ -66,7 +66,7 @@ public final class HeadlessApi {
      * token typically arrives later, e.g. from the plugin API).
      */
     public HeadlessApi() {
-        this(new ApiClient());
+        this(new ApiClient().setUserAgent(SdkVersion.USER_AGENT));
     }
 
     /**
@@ -80,7 +80,8 @@ public final class HeadlessApi {
 
     /**
      * Creates a client backed by an explicit generated {@link ApiClient} (used by
-     * tests, e.g. with {@code new ApiClient().setBasePath(localUrl)}).
+     * tests, e.g. with {@code new ApiClient().setBasePath(localUrl)}). The client is
+     * used as given, including its User-Agent.
      *
      * @param client the configured generated client
      */
@@ -170,7 +171,7 @@ public final class HeadlessApi {
      * @return the configured client
      */
     private static ApiClient clientForToken(String publicToken) {
-        ApiClient client = new ApiClient();
+        ApiClient client = new ApiClient().setUserAgent(SdkVersion.USER_AGENT);
         client.setServerVariables(Collections.singletonMap(TOKEN_VARIABLE, publicToken == null ? "" : publicToken));
         return client;
     }
