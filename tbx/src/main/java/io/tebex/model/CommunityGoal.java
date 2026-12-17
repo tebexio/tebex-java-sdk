@@ -1,13 +1,6 @@
 package io.tebex.model;
 
 import com.google.gson.annotations.SerializedName;
-import com.google.gson.annotations.JsonAdapter;
-import com.google.gson.stream.JsonReader;
-import com.google.gson.stream.JsonToken;
-import com.google.gson.stream.JsonWriter;
-import com.google.gson.TypeAdapter;
-import com.google.gson.JsonSyntaxException;
-import java.io.IOException;
 
 /**
  * A community goal, as returned by {@code GET /community_goals} and
@@ -61,10 +54,11 @@ public final class CommunityGoal {
     @SerializedName("status")
     private Status status;
 
-    // The API has returned both JSON booleans and numeric 0/1 flags for sale.
+    // Not a flag: the id of the sale the store starts when the goal is reached,
+    // or 0 for none. A boolean here failed to parse every goal, since Gson's
+    // boolean adapter rejects a number outright.
     @SerializedName("sale")
-    @JsonAdapter(SaleFlagAdapter.class)
-    private boolean sale;
+    private long sale;
 
     /**
      * Returns the community goal id.
@@ -185,11 +179,20 @@ public final class CommunityGoal {
     }
 
     /**
-     * Returns whether the goal is a sale goal.
+     * Returns whether reaching the goal starts a sale.
      *
-     * @return {@code true} if this is a sale goal
+     * @return {@code true} if the goal has a sale attached
      */
     public boolean isSale() {
+        return sale != 0;
+    }
+
+    /**
+     * Returns the id of the sale the store starts when the goal is reached.
+     *
+     * @return the sale id, or {@code 0} if the goal starts no sale
+     */
+    public long getSaleId() {
         return sale;
     }
 
@@ -215,49 +218,6 @@ public final class CommunityGoal {
     public String toString() {
         return "CommunityGoal{id=" + id + ", name='" + name + "', current=" + current
                 + "/" + target + ", status=" + status + '}';
-    }
-
-    /** Reads the backend's boolean and numeric representations of the sale flag. */
-    public static final class SaleFlagAdapter extends TypeAdapter<Boolean> {
-
-        /**
-         * Reads a sale flag encoded as a JSON boolean or a numeric zero/nonzero value.
-         *
-         * @param reader the JSON reader
-         * @return {@code true} for a boolean true or nonzero number
-         * @throws IOException if the JSON cannot be read
-         */
-        @Override
-        public Boolean read(JsonReader reader) throws IOException {
-            JsonToken token = reader.peek();
-            if (token == JsonToken.BOOLEAN) {
-                return reader.nextBoolean();
-            }
-            if (token == JsonToken.NUMBER) {
-                return reader.nextDouble() != 0.0d;
-            }
-            if (token == JsonToken.NULL) {
-                reader.nextNull();
-                return false;
-            }
-            throw new JsonSyntaxException("Expected a boolean or numeric sale flag but was " + token);
-        }
-
-        /**
-         * Writes the sale flag as a JSON boolean.
-         *
-         * @param writer the JSON writer
-         * @param value the sale flag value
-         * @throws IOException if the JSON cannot be written
-         */
-        @Override
-        public void write(JsonWriter writer, Boolean value) throws IOException {
-            if (value == null) {
-                writer.nullValue();
-            } else {
-                writer.value(value);
-            }
-        }
     }
 
     /**

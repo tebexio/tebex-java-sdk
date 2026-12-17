@@ -23,6 +23,7 @@ import io.tebex.model.QueuedPlayer;
 import io.tebex.model.ServerEvent;
 import io.tebex.model.ServerInformation;
 import io.tebex.model.StorePackage;
+import io.tebex.util.Versions;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -75,6 +76,16 @@ public final class PluginApi {
 
     /** The production plugin-log intake base URL, a different host to the plugin API. */
     public static final String DEFAULT_LOGS_BASE_URL = "https://plugin-logs.tebex.io";
+
+    /**
+     * The startup-analytics host the SDK used to report to.
+     *
+     * @deprecated startup telemetry is no longer sent (see
+     *             {@link #sendTelemetry(String, io.tebex.model.StartupTelemetry)}), so nothing
+     *             reads this. It will be removed in 2.0.
+     */
+    @Deprecated
+    public static final String DEFAULT_ANALYTICS_BASE_URL = "https://plugin.buycraft.net";
 
     private static final String SECRET_HEADER = "X-Tebex-Secret";
 
@@ -151,6 +162,22 @@ public final class PluginApi {
         this.gson = gson;
     }
 
+    /**
+     * Creates a client with every host overridden, including the startup-analytics
+     * host the SDK no longer reports to.
+     *
+     * @param baseUrl          the plugin API base URL
+     * @param logsBaseUrl      the plugin-log intake base URL
+     * @param analyticsBaseUrl ignored: startup telemetry is no longer sent
+     * @param gson             the JSON codec to use
+     * @deprecated use {@link #PluginApi(String, String, Gson)}. It will be removed
+     *             in 2.0.
+     */
+    @Deprecated
+    public PluginApi(String baseUrl, String logsBaseUrl, String analyticsBaseUrl, Gson gson) {
+        this(baseUrl, logsBaseUrl, gson);
+    }
+
     // ------------------------------------------------------------------
     // Store information
     // ------------------------------------------------------------------
@@ -175,20 +202,25 @@ public final class PluginApi {
     }
 
     /**
-     * Checks the latest published plugin version for a platform via
-     * {@code GET /versions/{platform}}.
+     * Checks whether Tebex has published a newer plugin version for a platform,
+     * via {@code GET /versions/{platform}}.
      *
-     * <p>The endpoint is advisory and is not available for every platform. A
-     * missing endpoint, transport failure, malformed response, or version equal
-     * to the running version therefore completes normally with {@code null} and
-     * emits no SDK log output. Versions are compared exactly rather than parsed
-     * semantically: any different non-empty version is treated as an update.
+     * <p>The published version is reported only when it is semantically newer than
+     * {@code currentVersion} (TBX_039): Tebex returns the most recently published
+     * version, which a pre-release or development build can already be ahead of.
+     * See {@link Versions#isNewer(String, String)} for the ordering.
+     *
+     * <p>An update notice is advisory, so this never fails (TBX_078). An unknown
+     * platform (404), any other failure status, a transport failure, a malformed
+     * body, or a version that cannot be compared completes normally with
+     * {@code null} and logs nothing beyond the usual debug-mode request lines.
+     * No secret key is needed.
      *
      * @param platform       the Tebex platform slug, such as {@code bukkit} or
      *                       {@code velocity}
      * @param currentVersion the version currently running
-     * @return a future containing the different published version, or
-     *         {@code null} when no update can be reported
+     * @return a future completing with the newer published version, or
+     *         {@code null} when there is no update to report
      */
     public CompletableFuture<PluginVersion> checkForUpdate(String platform, String currentVersion) {
         if (platform == null || platform.trim().isEmpty()
@@ -196,19 +228,15 @@ public final class PluginApi {
             return CompletableFuture.completedFuture(null);
         }
 
-        final String slug = platform.trim().toLowerCase(Locale.ROOT);
-        final String path = "/versions/" + urlEncode(slug);
-        final String running = currentVersion.trim();
+        final String path = "/versions/" + urlEncode(platform.trim().toLowerCase(Locale.ROOT));
         return CompletableFuture.supplyAsync(() -> {
             try {
-                Response response = send("GET", baseUrl + path, null, null, false);
+                Response response = send("GET", baseUrl + path, null, null);
                 if (response.statusCode != 200) {
                     return null;
                 }
                 PluginVersion latest = fromJson(response.body, PluginVersion.class, path);
-                if (latest == null || latest.getVersion() == null
-                        || latest.getVersion().trim().isEmpty()
-                        || running.equals(latest.getVersion().trim())) {
+                if (latest == null || !Versions.isNewer(latest.getVersion(), currentVersion)) {
                     return null;
                 }
                 return latest;
@@ -450,6 +478,25 @@ public final class PluginApi {
         return CompletableFuture.supplyAsync(
                 () -> sendInBatches(events, logsBaseUrl + "/events", null, -1),
                 REQUEST_EXECUTOR);
+    }
+
+    /**
+     * Formerly reported server startup analytics; now sends nothing.
+     *
+     * <p>Tebex accepts {@code POST /analytics/startup} and discards the body, so
+     * there is nothing to report to (TBX_054). This completes at once with
+     * {@code true} and makes no request.
+     *
+     * @param secretKey ignored
+     * @param telemetry ignored
+     * @return a future already completed with {@code true}
+     * @deprecated startup telemetry is no longer collected. Stop calling this; it
+     *             will be removed in 2.0.
+     */
+    @Deprecated
+    public CompletableFuture<Boolean> sendTelemetry(
+            String secretKey, io.tebex.model.StartupTelemetry telemetry) {
+        return CompletableFuture.completedFuture(Boolean.TRUE);
     }
 
     // ------------------------------------------------------------------
@@ -788,26 +835,8 @@ public final class PluginApi {
      * @return the status code and body of the response
      */
     private Response send(String method, String url, String secretKey, String body) {
-        return send(method, url, secretKey, body, true);
-    }
-
-    /**
-     * Performs an HTTP request, optionally excluding it from debug output for
-     * advisory calls whose failures must remain silent.
-     *
-     * @param method       the HTTP method
-     * @param url          the absolute URL to call
-     * @param secretKey    the secret key to authenticate with, or {@code null}
-     * @param body         the request body, or {@code null} for none
-     * @param debugEnabled whether request and response details may be logged
-     * @return the status code and body of the response
-     */
-    private Response send(
-            String method, String url, String secretKey, String body, boolean debugEnabled) {
         HttpURLConnection connection = null;
-        if (debugEnabled) {
-            debug(method + " " + url + (body == null ? "" : " body=" + body));
-        }
+        debug(method + " " + url + (body == null ? "" : " body=" + body));
         try {
             connection = (HttpURLConnection) new URL(url).openConnection();
             connection.setRequestMethod(method);
@@ -815,7 +844,7 @@ public final class PluginApi {
                 connection.setRequestProperty(SECRET_HEADER, secretKey);
             }
             connection.setRequestProperty("Accept", "application/json");
-            connection.setRequestProperty("User-Agent", "Tebex-Java-SDK/1.0.1");
+            connection.setRequestProperty("User-Agent", SdkVersion.USER_AGENT);
             connection.setConnectTimeout(CONNECT_TIMEOUT_MILLIS);
             connection.setReadTimeout(READ_TIMEOUT_MILLIS);
 
@@ -834,10 +863,7 @@ public final class PluginApi {
 
             int statusCode = connection.getResponseCode();
             String responseBody = readBody(connection, statusCode);
-            if (debugEnabled) {
-                debug("<- " + statusCode + " " + url
-                        + (responseBody.isEmpty() ? "" : " body=" + responseBody));
-            }
+            debug("<- " + statusCode + " " + url + (responseBody.isEmpty() ? "" : " body=" + responseBody));
             return new Response(statusCode, responseBody);
         } catch (IOException err) {
             // A transport failure is not an authentication failure: surface it as

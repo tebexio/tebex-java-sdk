@@ -51,8 +51,11 @@ public class Requirements {
         require("TBX_035", "deliverable commands with delays are delayed for the requested amount of time");
         require("TBX_036", "commands are marked completed immediately after they apply. they are remembered internally until deleted from tebex, such that a repeat issue of that command makes no changes");
         require("TBX_037", "plugin logs api accepts a valid plugin log");
-        require("TBX_038", "the plugin version endpoint reports an update whenever its version differs exactly from the running version");
-        require("TBX_039", "an unavailable, malformed, or failed plugin version check is silent and reports no update");
+        defer("TBX_038", "update check returns true if there is a newer version semantically than our current",
+                "there is no endpoint to check the sdk's own version against: GET /versions/{platform} "
+                        + "reports platform plugin versions (TBX_039), not io.tebex:tbx, and inventing a url and "
+                        + "payload shape would make the test prove only that the invention matches itself");
+        require("TBX_039", "the plugin update check reports the published plugin version only when it is semantically newer than the running version, never when it is equal or older");
         require("TBX_040", "tasks that are intended to execute on the main thread can be executed on the main thread");
         require("TBX_041", "the tbx project must never implement or require any minecraft packages");
         require("TBX_042", "a store's public webstore information can be retrieved using the public token with the headless api");
@@ -73,6 +76,7 @@ public class Requirements {
         require("TBX_051", "a checkout url can be created, expecting 201 and surfacing a 400 error_message as the failure reason");
         require("TBX_052", "player join and leave events are sent in batches, halving the batch size when the api rejects it as too large");
         require("TBX_053", "plugin logs are sent to the plugin-log host without a secret key, and the caller's buffer is left untouched");
+        require("TBX_054", "startup telemetry, which tebex accepts and discards, is deprecated: sending it makes no request and reports success");
         require("TBX_055", "store coupons can be listed with pagination, retrieved, created and deleted");
         require("TBX_056", "a coupon request that could not be fulfilled is rejected before any request is sent");
         require("TBX_057", "a player can be banned from the webstore, reporting a refusal as a false result rather than a failure");
@@ -113,6 +117,8 @@ public class Requirements {
         require("TBX_075", "a headless api response containing fields the contract does not define is still deserialized, so fields the api adds later do not break released sdk versions");
         require("TBX_077", "a basket's login links are returned as an empty list when the store has no login provider, although the api sends an empty array in place of each link");
         require("TBX_076", "packages can be added to and removed from a headless basket, returning the updated basket, and a package's quantity in the basket can be changed");
+        require("TBX_078", "a plugin update check that cannot be completed (unknown platform, failure status, transport failure, malformed body, or a version that cannot be compared) reports no update without failing, and logs nothing while debug mode is off");
+        require("TBX_079", "the plugin, headless and checkout api clients the sdk creates identify the sdk and its build version in the User-Agent header of every request");
 
         require("CFG_001", "the /buy command name can be changed via configuration");
         require("CFG_002", "the /buy command can be disabled via configuration");

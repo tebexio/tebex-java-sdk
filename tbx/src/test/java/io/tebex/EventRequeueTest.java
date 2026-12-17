@@ -89,7 +89,7 @@ class EventRequeueTest {
         String baseUrl = "http://localhost:" + server.getAddress().getPort();
 
         txe = new TXE();
-        // The log and analytics hosts are pointed at the stub too, so the
+        // The log host is pointed at the stub too, so the
         // plugin-log post is captured by the same /events context.
         txe.setPluginApi(new PluginApi(baseUrl, baseUrl, new com.google.gson.Gson()));
         txe.Plugin().HookServerCommand(command -> { });
