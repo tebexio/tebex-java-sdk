@@ -65,8 +65,8 @@ dependencies {
     // the generated Headless types ARE part of tbx's public surface. The
     // generated Checkout types share the same dependency set, so no
     // additional coordinates are needed here.
-    api("com.squareup.okhttp3:okhttp:4.12.0")
-    api("com.squareup.okhttp3:logging-interceptor:4.12.0")
+    api("com.squareup.okhttp3:okhttp:5.5.1")
+    api("com.squareup.okhttp3:logging-interceptor:5.5.1")
     api("io.gsonfire:gson-fire:1.9.0")
     api("com.google.code.findbugs:jsr305:3.0.2")
 

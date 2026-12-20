@@ -39,8 +39,8 @@ repositories {
 // surfaces these types (e.g. ApiClient#getHttpClient() returns OkHttpClient),
 // so consumers need them on their compile classpath.
 dependencies {
-    api("com.squareup.okhttp3:okhttp:4.12.0")
-    api("com.squareup.okhttp3:logging-interceptor:4.12.0")
+    api("com.squareup.okhttp3:okhttp:5.5.1")
+    api("com.squareup.okhttp3:logging-interceptor:5.5.1")
     api("com.google.code.gson:gson:2.10.1")
     api("io.gsonfire:gson-fire:1.9.0")
     // Provides javax.annotation.Nonnull/Nullable used throughout the generated
