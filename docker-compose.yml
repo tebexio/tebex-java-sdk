@@ -46,7 +46,7 @@ services:
       # disallowAdditionalPropertiesIfNotPresent=false: without it every model
       # throws on any JSON field the contract doesn't list, so a field the API
       # adds later would break every released SDK version.
-      - --additional-properties=serializationLibrary=gson,dateLibrary=java8,hideGenerationTimestamp=true,useJakartaEe=false,openApiNullable=false,disallowAdditionalPropertiesIfNotPresent=false,invokerPackage=io.tebex.headless.invoker,apiPackage=io.tebex.headless.api,modelPackage=io.tebex.headless.model,groupId=io.tebex,artifactId=headless-api,artifactVersion=1.0.1
+      - --additional-properties=serializationLibrary=gson,dateLibrary=java8,hideGenerationTimestamp=true,useJakartaEe=false,openApiNullable=false,disallowAdditionalPropertiesIfNotPresent=false,invokerPackage=io.tebex.headless.invoker,apiPackage=io.tebex.headless.api,modelPackage=io.tebex.headless.model,groupId=io.tebex,artifactId=headless-api,artifactVersion=1.1.0
 
   checkout-api-generator:
     image: openapitools/openapi-generator-cli:v7.24.0
@@ -62,4 +62,4 @@ services:
       # useJakartaEe=false/disallowAdditionalPropertiesIfNotPresent=false are
       # required rather than the generator's defaults.
       - --library=okhttp-gson
-      - --additional-properties=serializationLibrary=gson,dateLibrary=java8,hideGenerationTimestamp=true,useJakartaEe=false,openApiNullable=false,disallowAdditionalPropertiesIfNotPresent=false,invokerPackage=io.tebex.checkout.invoker,apiPackage=io.tebex.checkout.api,modelPackage=io.tebex.checkout.model,groupId=io.tebex,artifactId=checkout-api,artifactVersion=1.0.1
+      - --additional-properties=serializationLibrary=gson,dateLibrary=java8,hideGenerationTimestamp=true,useJakartaEe=false,openApiNullable=false,disallowAdditionalPropertiesIfNotPresent=false,invokerPackage=io.tebex.checkout.invoker,apiPackage=io.tebex.checkout.api,modelPackage=io.tebex.checkout.model,groupId=io.tebex,artifactId=checkout-api,artifactVersion=1.1.0

@@ -1,3 +1,14 @@
+# 1.1.0
+
+- Feature: `PluginApi.checkForUpdate(platform, currentVersion)` reports the latest published plugin version for a platform (e.g. `bukkit`, `velocity`) when it is newer than the running version, and `null` otherwise. It needs no secret key and never fails: an unknown platform or any error also gives `null`
+- Feature: `CommunityGoal.getSaleId()` returns the id of the sale a community goal starts when reached, or `0` for none
+- Feature: Requests to the Plugin, Headless and Checkout APIs now send a `Tebex-Java-SDK/<version>` User-Agent. Headless and Checkout clients you construct with your own `ApiClient` keep its User-Agent
+
+- Deprecation: `PluginApi.sendTelemetry`, `StartupTelemetry`, `PluginApi.DEFAULT_ANALYTICS_BASE_URL` and the four-argument `PluginApi` constructor. Tebex no longer collects startup telemetry, so `sendTelemetry` now sends nothing and completes with `true`. All four will be removed in 2.0
+
+- Fix: Community goals failed to parse, because the API sends `sale` as a number rather than a boolean. `CommunityGoal.isSale()` is now `true` when the goal has a sale attached
+- Fix: A catalogue refresh interrupted by the engine shutting down no longer logs a warning
+
 # 1.0.1
 
 - Feature: Basket packages now expose `is_recurring` via `getIsRecurring()`

@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "io.tebex"
-version = "1.0.1"
+version = "1.1.0"
 
 // tbx targets Java 8 (CODE_006). Every consuming platform module must be able to
 // use this SDK, and the oldest of them (the Tebex-Minecraft bukkit and bungeecord
@@ -86,6 +86,46 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // The User-Agent test (TBX_079) checks the SDK against the build's own version.
+    systemProperty("tbx.version", project.version.toString())
+}
+
+// Writes the version above into a constant, io.tebex.http.SdkVersion, so the
+// User-Agent the SDK sends always names the build it came from. A version
+// written by hand into a source file would drift the first time a release forgot
+// it; a resource file would be lost when a plugin shades and relocates tbx.
+val generateSdkVersion by tasks.registering {
+    val sdkVersion = project.version.toString()
+    val outputDir = layout.buildDirectory.dir("generated/sources/sdkVersion/java/main")
+    inputs.property("version", sdkVersion)
+    outputs.dir(outputDir)
+    doLast {
+        val source = outputDir.get().file("io/tebex/http/SdkVersion.java").asFile
+        source.parentFile.mkdirs()
+        source.writeText(
+            """
+            |package io.tebex.http;
+            |
+            |/** The SDK's build version, generated from tbx/build.gradle.kts. */
+            |final class SdkVersion {
+            |
+            |    /** The version of io.tebex:tbx this class was built into. */
+            |    static final String VERSION = "$sdkVersion";
+            |
+            |    /** The User-Agent sent with every request the SDK makes. */
+            |    static final String USER_AGENT = "Tebex-Java-SDK/" + VERSION;
+            |
+            |    /** Not instantiable: this is a holder for build constants. */
+            |    private SdkVersion() {
+            |    }
+            |}
+            |""".trimMargin()
+        )
+    }
+}
+
+sourceSets.main {
+    java.srcDir(generateSdkVersion)
 }
 
 // Physically merges :headless-api's and :checkout-api's compiled

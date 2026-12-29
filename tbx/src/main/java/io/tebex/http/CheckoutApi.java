@@ -57,12 +57,13 @@ public final class CheckoutApi {
      * {@link #setCredentials(String, String)} before calling any operation.
      */
     public CheckoutApi() {
-        this(new ApiClient());
+        this(new ApiClient().setUserAgent(SdkVersion.USER_AGENT));
     }
 
     /**
      * Creates a client backed by an explicit generated {@link ApiClient} (used
-     * by tests, e.g. with {@code new ApiClient().setBasePath(localUrl)}).
+     * by tests, e.g. with {@code new ApiClient().setBasePath(localUrl)}). The
+     * client is used as given, including its User-Agent.
      *
      * @param client the configured generated client
      */

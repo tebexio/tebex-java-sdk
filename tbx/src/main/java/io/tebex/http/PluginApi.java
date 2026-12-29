@@ -17,12 +17,13 @@ import io.tebex.model.OfflineCommandsResponse;
 import io.tebex.model.PaginatedResponse;
 import io.tebex.model.PlayerLookupInfo;
 import io.tebex.model.PluginEvent;
+import io.tebex.model.PluginVersion;
 import io.tebex.model.QueuedCommand;
 import io.tebex.model.QueuedPlayer;
 import io.tebex.model.ServerEvent;
 import io.tebex.model.ServerInformation;
-import io.tebex.model.StartupTelemetry;
 import io.tebex.model.StorePackage;
+import io.tebex.util.Versions;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -35,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
@@ -56,9 +58,8 @@ import java.util.concurrent.Executors;
  * parallelism is one thread on a two-core machine), so a slow Tebex call there
  * could stall unrelated host work. The SDK must never harm the host (TBX_001).
  *
- * <p><b>Three hosts, not one.</b> The plugin API, the plugin-log intake, and the
- * startup analytics endpoint are separate services on separate domains. Each has
- * its own injectable base URL.
+ * <p><b>Two hosts, not one.</b> The plugin API and plugin-log intake are separate
+ * services on separate domains. Each has its own injectable base URL.
  *
  * <p><b>What this class deliberately does not do.</b> It leaves command strings
  * exactly as the API sent them — their tags are resolved on the dispatch path in
@@ -76,7 +77,14 @@ public final class PluginApi {
     /** The production plugin-log intake base URL, a different host to the plugin API. */
     public static final String DEFAULT_LOGS_BASE_URL = "https://plugin-logs.tebex.io";
 
-    /** The production startup-analytics base URL, a different host again. */
+    /**
+     * The startup-analytics host the SDK used to report to.
+     *
+     * @deprecated startup telemetry is no longer sent (see
+     *             {@link #sendTelemetry(String, io.tebex.model.StartupTelemetry)}), so nothing
+     *             reads this. It will be removed in 2.0.
+     */
+    @Deprecated
     public static final String DEFAULT_ANALYTICS_BASE_URL = "https://plugin.buycraft.net";
 
     private static final String SECRET_HEADER = "X-Tebex-Secret";
@@ -111,7 +119,6 @@ public final class PluginApi {
 
     private final String baseUrl;
     private final String logsBaseUrl;
-    private final String analyticsBaseUrl;
     private final Gson gson;
 
     /**
@@ -123,12 +130,12 @@ public final class PluginApi {
 
     /**
      * Creates a client pointed at a specific plugin API base URL, leaving the log
-     * and analytics hosts at their production values.
+     * host at its production value.
      *
      * @param baseUrl the plugin API base URL, without a trailing slash
      */
     public PluginApi(String baseUrl) {
-        this(baseUrl, DEFAULT_LOGS_BASE_URL, DEFAULT_ANALYTICS_BASE_URL, new Gson());
+        this(baseUrl, DEFAULT_LOGS_BASE_URL, new Gson());
     }
 
     /**
@@ -138,23 +145,37 @@ public final class PluginApi {
      * @param gson    the JSON codec to use
      */
     public PluginApi(String baseUrl, Gson gson) {
-        this(baseUrl, DEFAULT_LOGS_BASE_URL, DEFAULT_ANALYTICS_BASE_URL, gson);
+        this(baseUrl, DEFAULT_LOGS_BASE_URL, gson);
     }
 
     /**
-     * Creates a client with every host overridden, so a test can point all three at
-     * one stub server.
+     * Creates a client with both hosts overridden, so a test can point them at one
+     * stub server.
      *
      * @param baseUrl          the plugin API base URL
      * @param logsBaseUrl      the plugin-log intake base URL
-     * @param analyticsBaseUrl the startup-analytics base URL
      * @param gson             the JSON codec to use
      */
-    public PluginApi(String baseUrl, String logsBaseUrl, String analyticsBaseUrl, Gson gson) {
+    public PluginApi(String baseUrl, String logsBaseUrl, Gson gson) {
         this.baseUrl = stripTrailingSlash(baseUrl);
         this.logsBaseUrl = stripTrailingSlash(logsBaseUrl);
-        this.analyticsBaseUrl = stripTrailingSlash(analyticsBaseUrl);
         this.gson = gson;
+    }
+
+    /**
+     * Creates a client with every host overridden, including the startup-analytics
+     * host the SDK no longer reports to.
+     *
+     * @param baseUrl          the plugin API base URL
+     * @param logsBaseUrl      the plugin-log intake base URL
+     * @param analyticsBaseUrl ignored: startup telemetry is no longer sent
+     * @param gson             the JSON codec to use
+     * @deprecated use {@link #PluginApi(String, String, Gson)}. It will be removed
+     *             in 2.0.
+     */
+    @Deprecated
+    public PluginApi(String baseUrl, String logsBaseUrl, String analyticsBaseUrl, Gson gson) {
+        this(baseUrl, logsBaseUrl, gson);
     }
 
     // ------------------------------------------------------------------
@@ -178,6 +199,51 @@ public final class PluginApi {
             Response response = send("GET", baseUrl + "/information", secretKey, null);
             return parseInformation(response.statusCode, response.body);
         });
+    }
+
+    /**
+     * Checks whether Tebex has published a newer plugin version for a platform,
+     * via {@code GET /versions/{platform}}.
+     *
+     * <p>The published version is reported only when it is semantically newer than
+     * {@code currentVersion} (TBX_039): Tebex returns the most recently published
+     * version, which a pre-release or development build can already be ahead of.
+     * See {@link Versions#isNewer(String, String)} for the ordering.
+     *
+     * <p>An update notice is advisory, so this never fails (TBX_078). An unknown
+     * platform (404), any other failure status, a transport failure, a malformed
+     * body, or a version that cannot be compared completes normally with
+     * {@code null} and logs nothing beyond the usual debug-mode request lines.
+     * No secret key is needed.
+     *
+     * @param platform       the Tebex platform slug, such as {@code bukkit} or
+     *                       {@code velocity}
+     * @param currentVersion the version currently running
+     * @return a future completing with the newer published version, or
+     *         {@code null} when there is no update to report
+     */
+    public CompletableFuture<PluginVersion> checkForUpdate(String platform, String currentVersion) {
+        if (platform == null || platform.trim().isEmpty()
+                || currentVersion == null || currentVersion.trim().isEmpty()) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        final String path = "/versions/" + urlEncode(platform.trim().toLowerCase(Locale.ROOT));
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                Response response = send("GET", baseUrl + path, null, null);
+                if (response.statusCode != 200) {
+                    return null;
+                }
+                PluginVersion latest = fromJson(response.body, PluginVersion.class, path);
+                if (latest == null || !Versions.isNewer(latest.getVersion(), currentVersion)) {
+                    return null;
+                }
+                return latest;
+            } catch (RuntimeException ignored) {
+                return null;
+            }
+        }, REQUEST_EXECUTOR);
     }
 
     // ------------------------------------------------------------------
@@ -415,23 +481,22 @@ public final class PluginApi {
     }
 
     /**
-     * Reports server startup analytics.
+     * Formerly reported server startup analytics; now sends nothing.
      *
-     * <p>Targets the analytics host, and answers {@code {"success": true}} rather
-     * than using the status code alone.
+     * <p>Tebex accepts {@code POST /analytics/startup} and discards the body, so
+     * there is nothing to report to (TBX_054). This completes at once with
+     * {@code true} and makes no request.
      *
-     * @param secretKey the store secret key
-     * @param telemetry the payload describing the host server and plugin
-     * @return a future completing with the {@code success} flag from the response
+     * @param secretKey ignored
+     * @param telemetry ignored
+     * @return a future already completed with {@code true}
+     * @deprecated startup telemetry is no longer collected. Stop calling this; it
+     *             will be removed in 2.0.
      */
-    public CompletableFuture<Boolean> sendTelemetry(String secretKey, StartupTelemetry telemetry) {
-        return authenticated(secretKey, () -> {
-            Response response = send("POST", analyticsBaseUrl + "/analytics/startup",
-                    secretKey, gson.toJson(telemetry));
-            expectStatus(response, 200, "/analytics/startup");
-            JsonObject parsed = readJsonObject(response.body, "/analytics/startup");
-            return parsed.has("success") && parsed.get("success").getAsBoolean();
-        });
+    @Deprecated
+    public CompletableFuture<Boolean> sendTelemetry(
+            String secretKey, io.tebex.model.StartupTelemetry telemetry) {
+        return CompletableFuture.completedFuture(Boolean.TRUE);
     }
 
     // ------------------------------------------------------------------
@@ -779,6 +844,7 @@ public final class PluginApi {
                 connection.setRequestProperty(SECRET_HEADER, secretKey);
             }
             connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("User-Agent", SdkVersion.USER_AGENT);
             connection.setConnectTimeout(CONNECT_TIMEOUT_MILLIS);
             connection.setReadTimeout(READ_TIMEOUT_MILLIS);
 

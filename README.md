@@ -14,7 +14,7 @@ This library is published on Maven Central, simply add `io.tebex:tbx` to your `p
 <dependency>
     <groupId>io.tebex</groupId>
     <artifactId>tbx</artifactId>
-    <version>1.0.1</version>
+    <version>1.1.0</version>
 </dependency>
 ```
 
@@ -37,7 +37,7 @@ includeBuild("tebex-java-sdk")
 ```kotlin
 // build.gradle.kts of the consuming module
 dependencies {
-    implementation("io.tebex:tbx:1.0.1")
+    implementation("io.tebex:tbx:1.1.0")
 }
 ```
 

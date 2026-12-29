@@ -54,8 +54,11 @@ public final class CommunityGoal {
     @SerializedName("status")
     private Status status;
 
+    // Not a flag: the id of the sale the store starts when the goal is reached,
+    // or 0 for none. A boolean here failed to parse every goal, since Gson's
+    // boolean adapter rejects a number outright.
     @SerializedName("sale")
-    private boolean sale;
+    private long sale;
 
     /**
      * Returns the community goal id.
@@ -176,11 +179,20 @@ public final class CommunityGoal {
     }
 
     /**
-     * Returns whether the goal is a sale goal.
+     * Returns whether reaching the goal starts a sale.
      *
-     * @return {@code true} if this is a sale goal
+     * @return {@code true} if the goal has a sale attached
      */
     public boolean isSale() {
+        return sale != 0;
+    }
+
+    /**
+     * Returns the id of the sale the store starts when the goal is reached.
+     *
+     * @return the sale id, or {@code 0} if the goal starts no sale
+     */
+    public long getSaleId() {
         return sale;
     }
 

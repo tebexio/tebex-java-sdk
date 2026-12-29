@@ -11,7 +11,12 @@ import com.google.gson.annotations.SerializedName;
  * does not exist in this SDK yet — specifying it is a separate, pending piece of
  * work. Until then the integration that <em>does</em> know these values passes
  * them in, which also makes the payload testable without a running server.
+ *
+ * @deprecated Tebex no longer collects startup telemetry, and
+ *             {@code PluginApi.sendTelemetry} no longer sends this payload. It
+ *             will be removed in 2.0.
  */
+@Deprecated
 public final class StartupTelemetry {
 
     @SerializedName("server")
